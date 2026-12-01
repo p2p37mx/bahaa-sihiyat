@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- faucet -->
+    <path android:fillColor="#FFFFFF" android:pathData="M30,34h30a10,10 0 0 1 10,10v8h-8v-6a4,4 0 0 0 -4,-4H30z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M42,26h8v8h-8z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M36,24h20v4H36z"/>
+    <!-- drop -->
+    <path android:fillColor="#7FD3FF" android:pathData="M66,58C66,58 56,70 56,76a10,10 0 0 0 20,0C76,70 66,58 66,58z"/>
+</vector>

@@ -159,7 +159,7 @@ function go(view, arg, replace){ if(replace) stack.pop(); stack.push([view,arg])
 function goBack(){
   if($("modalRoot").innerHTML){ closeModal(); return true; }
   if(stack.length>1){ if(stack[stack.length-1][0]==="form") draft=null; stack.pop(); render(); return true; }
-  return false;
+  askExit(); return true;
 }
 function render(){
   const [v,a] = stack[stack.length-1];
@@ -281,10 +281,10 @@ function renderCust(id){
     <div class="card">
       <h2 class="cname">${esc(c.name)}</h2>
       <div class="clist">${c.listNo?"رقم القائمة: <b>"+esc(c.listNo)+"</b> · ":""}تاريخ الإضافة ${dstr(c.created)}</div>
-      <div class="bigtotal"><div class="l">المجموع الكلي</div><div class="v">${money(t)}</div></div>
+      ${db.showTotal?`<div class="bigtotal"><div class="l">المجموع الكلي</div><div class="v">${money(t)}</div></div>`:''}
       <div class="tri">
-        <div class="paid"><div class="l">المسدد</div><div class="v">${money(p)}</div></div>
         <div class="rem"><div class="l">المتبقي</div><div class="v">${money(Math.max(r,0))}</div></div>
+        <div class="paid"><div class="l">المسدد</div><div class="v">${money(p)}</div></div>
       </div>
       ${r<=0?'<div style="text-align:center"><span class="badge">✓ مسدد بالكامل</span></div>':''}
     </div>
@@ -330,7 +330,7 @@ function openPay(id){
     <label class="f">ملاحظة (اختياري)</label>
     <input class="in mb" id="pNote" placeholder="مثال: نقداً / زين كاش">
     <div class="btns"><button class="btn green" onclick="doPay('${id}')">تأكيد التسديد</button><button class="btn sec" onclick="closeModal()">إلغاء</button></div>`);
-  setTimeout(()=>$("pAmt").focus(),150);
+  setTimeout(()=>{const e=$("pAmt"); if(e) e.focus();},150);
 }
 function doPay(id){
   const c = byId(id), a = toNum($("pAmt").value), r = remain(c);
@@ -352,6 +352,25 @@ function delCust(id){
   }, true);
 }
 
+function askExit(){
+  ask("خروج من التطبيق", "تريد تطلع من التطبيق؟", "نعم، خروج", ()=>{ if(hasAndroid) Android.exit(); });
+  const no=document.querySelector(".sheet .btn.sec"); if(no) no.textContent="لا";
+}
+
+/* ---------- swipe right/left = back ---------- */
+(function(){
+  let sx=0, sy=0, st=0, ok=false;
+  document.addEventListener("touchstart", e=>{
+    const t=e.touches[0]; sx=t.clientX; sy=t.clientY; st=Date.now();
+    ok = e.touches.length===1 && !e.target.closest("input,textarea,.chips");
+  }, {passive:true});
+  document.addEventListener("touchend", e=>{
+    if(!ok) return; ok=false;
+    const t=e.changedTouches[0], dx=t.clientX-sx, dy=t.clientY-sy;
+    if(Math.abs(dx)>90 && Math.abs(dy)<60 && Date.now()-st<600) goBack();
+  }, {passive:true});
+})();
+
 /* ---------- settings / backup ---------- */
 function openSettings(){
   modal(`<h3>الإعدادات</h3>
@@ -359,6 +378,9 @@ function openSettings(){
     <button class="btn mb" onclick="closeModal();exportBackup()">⬆️ حفظ نسخة احتياطية (ملف بيانات)</button>
     <button class="btn sec mb" onclick="closeModal();$('fileIn').click()">⬇️ استرجاع من نسخة احتياطية</button>
     <button class="btn green mb" onclick="openUpdate()">🔄 تحديث التطبيق</button>
+    <label style="display:flex;align-items:center;gap:10px;margin:4px 2px 14px;font-size:15px">
+      <input type="checkbox" style="width:22px;height:22px" ${db.showTotal?"checked":""} onchange="db.showTotal=this.checked;saveDb();render()">
+      إظهار "المجموع الكلي" بصفحة الزبون</label>
     <button class="btn sec" onclick="closeModal()">إغلاق</button>
     <div class="credit">تطوير: <a href="https://wa.me/9647703000874">علي حميد</a></div>`);
 }

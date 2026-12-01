@@ -170,6 +170,8 @@ public class MainActivity extends Activity {
             new Thread(() -> makePdf(json, safeName(name))).start();
         }
 
+        @JavascriptInterface public void exit() { runOnUiThread(() -> finishAndRemoveTask()); }
+
         @JavascriptInterface public int versionCode() {
             try { return (int) getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode(); }
             catch (Exception e) { return 0; }

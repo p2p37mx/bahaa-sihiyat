@@ -50,6 +50,22 @@ textarea.in{min-height:78px;resize:vertical;line-height:1.6}
 .phead{display:flex;align-items:center;gap:8px;margin-bottom:8px}
 .phead b{font-size:16px;color:var(--brand-d)}
 .plus{width:34px;height:34px;border-radius:50%;border:0;background:var(--brand);color:#fff;font-size:22px;line-height:1;font-weight:700}
+.mic{width:34px;height:34px;border-radius:50%;border:1px solid #BFD8EA;background:#fff;font-size:16px;line-height:1}
+.mic.on{background:#FFF4E0;border-color:#F0B85A}
+.vp{border:2px dashed #BFD8EA;border-radius:12px;padding:12px;background:#fff}
+.vstat{display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:15px}
+.vstat b#vt{font-size:22px;font-variant-numeric:tabular-nums;direction:ltr}
+.vstat span{color:var(--muted);font-size:13px}
+.dot{width:12px;height:12px;border-radius:50%;background:#B0BCC7}
+.dot.live{background:#E53935;animation:bl 1s infinite}
+@keyframes bl{50%{opacity:.25}}
+.vrow{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.vbtn{border:0;border-radius:10px;padding:11px 10px;font-size:15px;font-weight:700;background:#E8EEF4;color:var(--text)}
+.vbtn.big{width:100%;padding:16px;background:#FDECEC;color:#C62828;font-size:16px}
+.vbtn.stop{background:var(--red);color:#fff}
+.vbtn.sm{padding:6px 12px;font-size:13px;margin-top:6px;background:#EAF3FA;color:var(--brand-d)}
+.vbtn.playing{background:var(--brand);color:#fff}
+.vmini{font-size:13px;color:var(--muted);margin-top:6px}
 .del{margin-right:auto;border:0;background:var(--red-bg);color:var(--red);border-radius:9px;padding:6px 10px;font-size:13px}
 .money{display:flex;align-items:center;gap:8px;margin-top:8px}
 .money span{font-size:14px;color:var(--muted);white-space:nowrap}
@@ -158,7 +174,8 @@ function setHeader(title, sub, actions, back){
 function go(view, arg, replace){ if(replace) stack.pop(); stack.push([view,arg]); render(); window.scrollTo(0,0); }
 function goBack(){
   if($("modalRoot").innerHTML){ closeModal(); return true; }
-  if(stack.length>1){ if(stack[stack.length-1][0]==="form") draft=null; stack.pop(); render(); return true; }
+  stopVoice();
+  if(stack.length>1){ if(stack[stack.length-1][0]==="form"){ recCancel(); draft=null; } stack.pop(); render(); return true; }
   askExit(); return true;
 }
 function render(){
@@ -242,14 +259,81 @@ function drawParas(){
     <div class="para">
       <div class="phead"><b>فقرة ${i+1}</b>
         ${i===n-1?'<button class="plus" onclick="addPara()" title="إضافة فقرة">+</button>':''}
+        <button class="mic ${it.mode==='voice'?'on':''}" onclick="toggleMode(${i})" title="${it.mode==='voice'?'كتابة':'تسجيل صوت'}">${it.mode==='voice'?'✏️':'🎤'}</button>
         ${n>1?`<button class="del" onclick="delPara(${i})">حذف الفقرة</button>`:''}</div>
-      <textarea class="in" placeholder="المعلومات (المواد، الكمية، الملاحظات…)" oninput="draft.items[${i}].d=this.value">${esc(it.d)}</textarea>
+      ${it.mode==='voice' ? `<div class="vp" id="vp${i}">${voicePanel(it,i)}</div>`
+        : `<textarea class="in" placeholder="المعلومات (المواد، الكمية، الملاحظات…)" oninput="draft.items[${i}].d=this.value">${esc(it.d)}</textarea>
+           ${it.v?`<div class="vmini">🎙 بصمة صوتية ${mmss(it.vd)} <button class="vbtn sm" onclick="playVoice('${it.v}',this)">▶</button></div>`:''}`}
       <div class="money"><span>المبلغ</span>
         <input class="in" inputmode="decimal" placeholder="0" value="${esc(it.a)}" oninput="draft.items[${i}].a=this.value;amtHint(this,${i})"></div>
       <div class="hint" id="h${i}">${toNum(it.a)?money(toNum(it.a)):""}</div>
     </div>`).join("");
   updTotal();
 }
+
+/* ---------- voice notes ---------- */
+let rec = null; // {i, id, acc, since, paused, h}
+function mmss(sec){ sec=Math.max(0,Math.round(sec||0)); return Math.floor(sec/60)+":"+String(sec%60).padStart(2,"0"); }
+function recElapsed(){ return rec ? rec.acc + (rec.paused?0:(Date.now()-rec.since)/1000) : 0; }
+function voicePanel(it,i){
+  if(rec && rec.i===i){
+    return `<div class="vstat"><span class="dot ${rec.paused?'':'live'}"></span>
+        <b id="vt">${mmss(recElapsed())}</b> <span>${rec.paused?'متوقف مؤقتاً':'جاري التسجيل…'}</span></div>
+      <div class="vrow">
+        ${rec.paused?`<button class="vbtn" onclick="recResume()">▶ استئناف</button>`:`<button class="vbtn" onclick="recPause()">⏸ إيقاف مؤقت</button>`}
+        <button class="vbtn stop" onclick="recStop()">■ إيقاف وحفظ</button>
+      </div>`;
+  }
+  if(it.v){
+    return `<div class="vstat">🎙 <b>بصمة صوتية</b> <span>${mmss(it.vd)}</span></div>
+      <div class="vrow">
+        <button class="vbtn" onclick="playVoice('${it.v}',this)">▶ تشغيل</button>
+        <button class="vbtn" onclick="recStart(${i})">⟲ إعادة التسجيل</button>
+      </div>`;
+  }
+  return `<button class="vbtn big" onclick="recStart(${i})">● بدء تسجيل الصوت</button>`;
+}
+function toggleMode(i){
+  if(rec){ toast("أوقف التسجيل أولاً"); return; }
+  const it=draft.items[i]; it.mode = it.mode==='voice' ? 'text' : 'voice'; drawParas();
+}
+function redrawVoice(){ if(rec && $("vp"+rec.i)) $("vp"+rec.i).innerHTML = voicePanel(draft.items[rec.i], rec.i); }
+function recStart(i){
+  if(!hasAndroid){ toast("التسجيل يشتغل داخل التطبيق فقط"); return; }
+  if(rec){ toast("يوجد تسجيل شغال"); return; }
+  stopVoice();
+  const id = "v"+uid();
+  const r = Android.recStart(id);
+  if(r==="perm"){ toast("اسمح للتطبيق باستخدام المايكروفون"); window._pendingRec=i; return; }
+  if(r!=="ok"){ toast("تعذر بدء التسجيل"); return; }
+  rec = {i, id, acc:0, since:Date.now(), paused:false};
+  rec.h = setInterval(()=>{ const t=$("vt"); if(t) t.textContent=mmss(recElapsed()); }, 250);
+  redrawVoice();
+}
+function onRecPermission(ok){ const i=window._pendingRec; window._pendingRec=null; if(ok && i!=null && draft) recStart(i); else if(!ok) toast("بدون إذن المايكروفون ما يصير تسجيل"); }
+function recPause(){ if(!rec) return; Android.recPause(); rec.acc=recElapsed(); rec.paused=true; redrawVoice(); }
+function recResume(){ if(!rec) return; Android.recResume(); rec.since=Date.now(); rec.paused=false; redrawVoice(); }
+function recStop(){
+  if(!rec) return;
+  const dur = recElapsed(), r = rec; clearInterval(r.h); rec = null;
+  if(Android.recStop() && draft && draft.items[r.i]){
+    const it = draft.items[r.i]; it.v = r.id; it.vd = Math.round(dur); toast("تم حفظ البصمة ✓");
+  } else toast("التسجيل قصير جداً أو فشل");
+  drawParas();
+}
+function recCancel(){ if(!rec) return; clearInterval(rec.h); rec=null; try{ Android.recCancel(); }catch(e){} }
+let playingBtn=null;
+function playVoice(id, btn){
+  if(!hasAndroid) return;
+  if(playingBtn===btn){ stopVoice(); return; }
+  stopVoice();
+  if(Android.play(id)){ playingBtn=btn; btn._t=btn.textContent; btn.textContent="■ إيقاف"; btn.classList.add("playing"); }
+  else toast("ملف الصوت غير موجود");
+}
+function stopVoice(){ if(hasAndroid) try{Android.stopPlay();}catch(e){} onPlayEnd(); }
+function onPlayEnd(){ if(playingBtn){ playingBtn.textContent=playingBtn._t; playingBtn.classList.remove("playing"); playingBtn=null; } }
+function allVoiceIds(){ const ids=[]; db.customers.forEach(c=>c.items.forEach(it=>{ if(it.v) ids.push(it.v); })); return ids; }
+
 function amtHint(el,i){ const v=toNum(el.value); $("h"+i).textContent = v?money(v):""; updTotal(); }
 function updTotal(){ $("fTotal").textContent = money(draft.items.reduce((s,i)=>s+toNum(i.a),0)); }
 function addPara(){
@@ -261,8 +345,9 @@ function delPara(i){ draft.items.splice(i,1); drawParas(); }
 function saveForm(){
   const name = (draft.name||"").trim();
   if(!name){ toast("اكتب الاسم أولاً"); $("fName").focus(); return; }
-  const items = draft.items.filter(i=>(i.d||"").trim() || toNum(i.a))
-    .map(i=>({d:(i.d||"").trim(), a:toNum(i.a), t:i.t||today()}));
+  if(rec) recStop();
+  const items = draft.items.filter(i=>(i.d||"").trim() || toNum(i.a) || i.v)
+    .map(i=>{ const o={d:(i.d||"").trim(), a:toNum(i.a), t:i.t||today()}; if(i.v){o.v=i.v;o.vd=i.vd||0;} if(i.mode==='voice') o.mode='voice'; return o; });
   if(!items.length){ toast("أضف فقرة واحدة على الأقل مع المبلغ"); return; }
   let c;
   if(draft._for!=="new"){ c = byId(draft._for); c.name=name; c.listNo=(draft.listNo||"").trim(); c.items=items; c.updated=today(); }
@@ -294,7 +379,7 @@ function renderCust(id){
     </div>
     <div class="card"><div class="sec-t">الفقرات</div>
       ${c.items.map((it,i)=>`<div class="row"><div class="n">${i+1}</div>
-        <div class="d">${esc(it.d)||'<span style="color:var(--muted)">—</span>'}<div class="dt">${dstr(it.t)}</div></div>
+        <div class="d">${esc(it.d)||(it.v?'':'<span style="color:var(--muted)">—</span>')}${it.v?`<div><button class="vbtn sm" onclick="playVoice('${it.v}',this)">▶ بصمة ${mmss(it.vd)}</button></div>`:''}<div class="dt">${dstr(it.t)}</div></div>
         <div class="a">${money(it.a)}</div></div>`).join("")}
     </div>
     <div class="card"><div class="sec-t">التسديدات</div>
@@ -386,7 +471,9 @@ function openSettings(){
 }
 function stamp(){ const d=new Date(); return d.getFullYear()+"-"+(d.getMonth()+1)+"-"+d.getDate(); }
 function exportBackup(){
-  const s = JSON.stringify(db), name = "نسخة_بهاء_للصحيات_"+stamp()+".json";
+  const out = Object.assign({}, db);
+  if(hasAndroid){ out.voices={}; allVoiceIds().forEach(id=>{ const b=Android.voiceB64(id); if(b) out.voices[id]=b; }); }
+  const s = JSON.stringify(out), name = "نسخة_بهاء_للصحيات_"+stamp()+".json";
   if(hasAndroid){ Android.shareText(s, name); return; }
   const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([s],{type:"application/json"})); a.download=name; a.click();
 }
@@ -396,6 +483,8 @@ $("fileIn").addEventListener("change", e=>{
   rd.onload = ()=>{
     let d; try{ d = JSON.parse(rd.result); }catch(x){ toast("الملف غير صالح"); return; }
     if(!d || !Array.isArray(d.customers)){ toast("هذا ليس ملف نسخة احتياطية للتطبيق"); return; }
+    if(d.voices && hasAndroid){ Object.keys(d.voices).forEach(id=>{ try{ Android.putVoice(id, d.voices[id]); }catch(x){} }); }
+    delete d.voices;
     ask("استرجاع النسخة", `الملف يحتوي <b>${d.customers.length}</b> زبون.<br>دمج: يضيف الزبائن الجدد ويحدّث الموجودين.<br>استبدال: يمسح الحالي ويضع النسخة مكانه.`, "دمج", ()=>{
       d.customers.forEach(nc=>{ const i=db.customers.findIndex(x=>x.id===nc.id); if(i>=0) db.customers[i]=nc; else db.customers.push(nc); });
       saveDb(); stack=[["home"]]; render(); toast("تم الدمج ✓");
@@ -411,7 +500,7 @@ $("fileIn").addEventListener("change", e=>{
 /* ---------- PDF (drawn natively on the phone) ---------- */
 function custData(c){
   const t=total(c), p=paid(c), r=t-p;
-  const rows = c.items.map((it,i)=>({n:String(i+1), d:it.d||"", date:dstr(it.t), a:fmt(it.a)}));
+  const rows = c.items.map((it,i)=>({n:String(i+1), d:[it.d||"", it.v?"[بصمة صوتية "+mmss(it.vd)+"]":""].filter(Boolean).join("\n"), date:dstr(it.t), a:fmt(it.a)}));
   (c.pays||[]).forEach(p=>rows.push({n:"✓", d:"تسديد"+(p.n?" — "+p.n:""), date:dstr(p.t), a:"- "+fmt(p.a), color:"green"}));
   const totals=[{label:"المجموع الكلي", value:fmt(t)}];
   if((c.pays||[]).length) totals.push({label:"مجموع المسدد", value:fmt(p), color:"green"});
@@ -491,6 +580,7 @@ function onUpdateFail(k){
 
 /* ---------- start ---------- */
 loadDb();
+try{ if(hasAndroid) Android.cleanVoices(JSON.stringify(allVoiceIds())); }catch(e){}
 stack = [["home"]];
 render();
 </script>

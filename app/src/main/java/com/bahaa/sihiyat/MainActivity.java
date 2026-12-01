@@ -6,6 +6,13 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.content.ContentValues;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.media.MediaPlayer;
+import android.media.MediaRecorder;
+import android.util.Base64;
+import org.json.JSONArray;
+import java.util.HashSet;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
@@ -170,6 +177,82 @@ public class MainActivity extends Activity {
             new Thread(() -> makePdf(json, safeName(name))).start();
         }
 
+        // ---------- voice notes ----------
+        @JavascriptInterface public String recStart(String id) {
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 55));
+                return "perm";
+            }
+            try {
+                releaseRecorder();
+                recId = cleanId(id);
+                recTmp = new File(voiceDir(), recId + ".tmp");
+                MediaRecorder r = Build.VERSION.SDK_INT >= 31 ? new MediaRecorder(MainActivity.this) : new MediaRecorder();
+                r.setAudioSource(MediaRecorder.AudioSource.MIC);
+                r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+                r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+                r.setAudioSamplingRate(44100);
+                r.setAudioEncodingBitRate(64000);
+                r.setOutputFile(recTmp.getAbsolutePath());
+                r.prepare();
+                r.start();
+                recorder = r;
+                return "ok";
+            } catch (Exception e) { releaseRecorder(); return "err"; }
+        }
+        @JavascriptInterface public void recPause() { try { if (recorder != null) recorder.pause(); } catch (Exception ignored) {} }
+        @JavascriptInterface public void recResume() { try { if (recorder != null) recorder.resume(); } catch (Exception ignored) {} }
+        @JavascriptInterface public boolean recStop() {
+            if (recorder == null) return false;
+            boolean ok;
+            try { recorder.stop(); ok = true; } catch (Exception e) { ok = false; }
+            releaseRecorder();
+            if (ok && recTmp != null && recTmp.length() > 0) {
+                File f = voiceFile(recId);
+                f.delete();
+                ok = recTmp.renameTo(f);
+            } else { if (recTmp != null) recTmp.delete(); ok = false; }
+            return ok;
+        }
+        @JavascriptInterface public void recCancel() { try { if (recorder != null) recorder.stop(); } catch (Exception ignored) {} releaseRecorder(); if (recTmp != null) recTmp.delete(); }
+
+        @JavascriptInterface public boolean play(String id) {
+            File f = voiceFile(id);
+            if (!f.exists()) return false;
+            final boolean[] ok = {true};
+            runOnUiThread(() -> {
+                stopPlayer();
+                try {
+                    MediaPlayer mp = new MediaPlayer();
+                    mp.setDataSource(f.getAbsolutePath());
+                    mp.setOnCompletionListener(m -> { stopPlayer(); js("onPlayEnd()"); });
+                    mp.prepare();
+                    mp.start();
+                    player = mp;
+                } catch (Exception e) { stopPlayer(); js("onPlayEnd()"); }
+            });
+            return ok[0];
+        }
+        @JavascriptInterface public void stopPlay() { runOnUiThread(MainActivity.this::stopPlayer); }
+
+        @JavascriptInterface public String voiceB64(String id) {
+            try { File f = voiceFile(id); if (!f.exists()) return ""; return Base64.encodeToString(readBytes(f), Base64.NO_WRAP); }
+            catch (Exception e) { return ""; }
+        }
+        @JavascriptInterface public void putVoice(String id, String b64) {
+            try (FileOutputStream o = new FileOutputStream(voiceFile(id))) { o.write(Base64.decode(b64, Base64.DEFAULT)); }
+            catch (Exception ignored) {}
+        }
+        @JavascriptInterface public void cleanVoices(String keepJson) {
+            try {
+                JSONArray a = new JSONArray(keepJson);
+                HashSet<String> keep = new HashSet<>();
+                for (int i = 0; i < a.length(); i++) keep.add(cleanId(a.getString(i)) + ".m4a");
+                File[] fs = voiceDir().listFiles();
+                if (fs != null) for (File f : fs) if (!keep.contains(f.getName())) f.delete();
+            } catch (Exception ignored) {}
+        }
+
         @JavascriptInterface public void exit() { runOnUiThread(() -> finishAndRemoveTask()); }
 
         @JavascriptInterface public int versionCode() {
@@ -247,6 +330,37 @@ public class MainActivity extends Activity {
                 }
             }).start();
         }
+    }
+
+    private MediaRecorder recorder;
+    private MediaPlayer player;
+    private String recId;
+    private File recTmp;
+
+    private static String cleanId(String id) { return id == null ? "x" : id.replaceAll("[^A-Za-z0-9]", ""); }
+    private File voiceDir() { File d = new File(getFilesDir(), "voices"); d.mkdirs(); return d; }
+    private File voiceFile(String id) { return new File(voiceDir(), cleanId(id) + ".m4a"); }
+    private static byte[] readBytes(File f) throws Exception {
+        try (FileInputStream in = new FileInputStream(f)) {
+            ByteArrayOutputStream o = new ByteArrayOutputStream();
+            byte[] b = new byte[8192]; int n; while ((n = in.read(b)) > 0) o.write(b, 0, n);
+            return o.toByteArray();
+        }
+    }
+    private void releaseRecorder() { try { if (recorder != null) recorder.release(); } catch (Exception ignored) {} recorder = null; }
+    private void stopPlayer() {
+        try { if (player != null) { player.stop(); player.release(); } } catch (Exception ignored) {}
+        player = null;
+    }
+
+    @Override public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        if (req == 55) js("onRecPermission(" + (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) + ")");
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        stopPlayer();
+        js("onPlayEnd(); if(rec && !rec.paused) recPause();");
     }
 
     private void js(String code) {

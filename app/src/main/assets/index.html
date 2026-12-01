@@ -251,7 +251,7 @@ function renderForm(id){
     <div style="height:10px"></div>
     <button class="btn sec" onclick="goBack()">إلغاء</button>`;
   drawParas();
-  if(!c && !draft.name) setTimeout(()=>$("fName").focus(),150);
+  if(!c && !draft.name) setTimeout(()=>{const e=$("fName"); if(e) e.focus();},150);
 }
 function drawParas(){
   const n = draft.items.length;

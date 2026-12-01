@@ -7,8 +7,9 @@ android {
         applicationId 'com.bahaa.sihiyat'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        def rn = System.getenv('GITHUB_RUN_NUMBER')
+        versionCode rn ? rn.toInteger() : 1
+        versionName '1.' + (rn ?: '0')
     }
     signingConfigs {
         main {

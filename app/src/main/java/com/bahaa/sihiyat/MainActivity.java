@@ -5,10 +5,16 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
-import android.print.PdfSaver;
-import android.print.PrintAttributes;
-import android.print.PrintDocumentAdapter;
-import android.print.PrintManager;
+import android.content.ContentValues;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import org.json.JSONObject;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -160,51 +166,126 @@ public class MainActivity extends Activity {
             });
         }
 
-        @JavascriptInterface public void pdf(String html, String name) {
-            runOnUiThread(() -> makePdf(html, safeName(name)));
+        @JavascriptInterface public void pdf(String json, String name) {
+            new Thread(() -> makePdf(json, safeName(name))).start();
+        }
+
+        @JavascriptInterface public int versionCode() {
+            try { return (int) getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode(); }
+            catch (Exception e) { return 0; }
+        }
+
+        @JavascriptInterface public void checkUpdate() {
+            new Thread(() -> {
+                String res;
+                try {
+                    HttpURLConnection con = (HttpURLConnection) new URL(
+                            "https://api.github.com/repos/p2p37mx/bahaa-sihiyat/releases/latest").openConnection();
+                    con.setRequestProperty("Accept", "application/vnd.github+json");
+                    con.setConnectTimeout(15000); con.setReadTimeout(15000);
+                    int code = con.getResponseCode();
+                    if (code != 200) throw new Exception("HTTP " + code);
+                    ByteArrayOutputStream o = new ByteArrayOutputStream();
+                    try (InputStream in = con.getInputStream()) {
+                        byte[] b = new byte[8192]; int n; while ((n = in.read(b)) > 0) o.write(b, 0, n);
+                    }
+                    JSONObject j = new JSONObject(o.toString("UTF-8"));
+                    String tag = j.optString("tag_name").replaceAll("[^0-9]", "");
+                    String url = "";
+                    long size = 0;
+                    org.json.JSONArray as = j.optJSONArray("assets");
+                    if (as != null) for (int i = 0; i < as.length(); i++) {
+                        JSONObject a = as.getJSONObject(i);
+                        if (a.optString("name").endsWith(".apk")) { url = a.optString("browser_download_url"); size = a.optLong("size"); break; }
+                    }
+                    JSONObject r = new JSONObject();
+                    r.put("ok", true); r.put("latest", tag.isEmpty() ? 0 : Integer.parseInt(tag));
+                    r.put("url", url); r.put("size", size); r.put("current", versionCode());
+                    res = r.toString();
+                } catch (Exception e) {
+                    res = "{\"ok\":false}";
+                }
+                js("onUpdateInfo(" + res + ")");
+            }).start();
+        }
+
+        @JavascriptInterface public void downloadUpdate(String url) {
+            if (!getPackageManager().canRequestPackageInstalls()) {
+                runOnUiThread(() -> {
+                    Toast.makeText(MainActivity.this, "فعّل السماح بتثبيت التطبيقات، ثم ارجع واضغط تحديث", Toast.LENGTH_LONG).show();
+                    try { startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))); }
+                    catch (Exception ignored) {}
+                });
+                js("onUpdateFail('perm')");
+                return;
+            }
+            new Thread(() -> {
+                try {
+                    File apk = new File(shareDir(), "BahaaSihiyat-update.apk");
+                    HttpURLConnection con = (HttpURLConnection) new URL(url).openConnection();
+                    con.setInstanceFollowRedirects(true);
+                    con.setConnectTimeout(20000); con.setReadTimeout(30000);
+                    int code = con.getResponseCode();
+                    if (code != 200) throw new Exception("HTTP " + code);
+                    long total = con.getContentLengthLong();
+                    long done = 0, lastT = 0;
+                    try (InputStream in = con.getInputStream(); FileOutputStream out = new FileOutputStream(apk)) {
+                        byte[] b = new byte[16384]; int n;
+                        while ((n = in.read(b)) > 0) {
+                            out.write(b, 0, n); done += n;
+                            long now = System.currentTimeMillis();
+                            if (now - lastT > 150) { lastT = now; js("onUpdateProgress(" + done + "," + total + ")"); }
+                        }
+                    }
+                    js("onUpdateProgress(" + done + "," + (total > 0 ? total : done) + ")");
+                    runOnUiThread(() -> install(apk));
+                    js("onUpdateDone()");
+                } catch (Exception e) {
+                    js("onUpdateFail('net')");
+                }
+            }).start();
         }
     }
 
-    private void makePdf(String html, String name) {
-        Toast.makeText(this, "جاري تجهيز ملف PDF…", Toast.LENGTH_SHORT).show();
-        pdfView = new WebView(this);
-        pdfView.getSettings().setJavaScriptEnabled(false);
-        pdfView.setWebViewClient(new WebViewClient() {
-            boolean done = false;
-            @Override public void onPageFinished(WebView v, String url) {
-                if (done) return; done = true;
-                v.postDelayed(() -> printIt(v, name), 400);
-            }
-        });
-        pdfView.loadDataWithBaseURL("file:///android_asset/", html, "text/html", "UTF-8", null);
+    private void js(String code) {
+        runOnUiThread(() -> web.evaluateJavascript("try{" + code + "}catch(e){}", null));
     }
 
-    private void printIt(WebView v, String name) {
-        final PrintDocumentAdapter adapter = v.createPrintDocumentAdapter(name);
-        final PrintAttributes attrs = new PrintAttributes.Builder()
-                .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
-                .setResolution(new PrintAttributes.Resolution("pdf", "pdf", 600, 600))
-                .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
-                .build();
-        final File out = new File(shareDir(), name + ".pdf");
+    private void install(File apk) {
+        Uri u = FileProvider.getUriForFile(this, "com.bahaa.sihiyat.files", apk);
+        Intent i = new Intent(Intent.ACTION_VIEW);
+        i.setDataAndType(u, "application/vnd.android.package-archive");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        try { startActivity(i); } catch (Exception e) { Toast.makeText(this, "تعذر فتح المثبّت", Toast.LENGTH_LONG).show(); }
+    }
+
+    private void makePdf(String json, String name) {
         try {
-            PdfSaver.save(adapter, attrs, out, new PdfSaver.Done() {
-                @Override public void ok(File f) { runOnUiThread(() -> share(f, "application/pdf")); }
-                @Override public void fail(Throwable e) { runOnUiThread(() -> fallbackPrint(v, name)); }
+            File out = new File(shareDir(), name + ".pdf");
+            PdfMaker.build(json, out);
+            boolean saved = saveToDownloads(out);
+            runOnUiThread(() -> {
+                Toast.makeText(this, saved ? "تم حفظ PDF في مجلد التنزيلات ✓" : "تم تجهيز PDF ✓", Toast.LENGTH_SHORT).show();
+                share(out, "application/pdf");
             });
         } catch (Throwable e) {
-            fallbackPrint(v, name);
+            runOnUiThread(() -> Toast.makeText(this, "تعذر إنشاء PDF: " + e.getMessage(), Toast.LENGTH_LONG).show());
         }
     }
 
-    // If direct saving isn't allowed on this phone, open the system "Save as PDF" screen.
-    private void fallbackPrint(WebView v, String name) {
+    private boolean saveToDownloads(File f) {
+        if (Build.VERSION.SDK_INT < 29) return false;
         try {
-            PrintManager pm = (PrintManager) getSystemService(Context.PRINT_SERVICE);
-            pm.print(name, v.createPrintDocumentAdapter(name),
-                    new PrintAttributes.Builder().setMediaSize(PrintAttributes.MediaSize.ISO_A4).build());
-        } catch (Exception e) {
-            Toast.makeText(this, "تعذر إنشاء PDF", Toast.LENGTH_LONG).show();
-        }
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, f.getName());
+            v.put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf");
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/بهاء للصحيات");
+            Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            if (u == null) return false;
+            try (OutputStream o = getContentResolver().openOutputStream(u); FileInputStream in = new FileInputStream(f)) {
+                byte[] b = new byte[8192]; int n; while ((n = in.read(b)) > 0) o.write(b, 0, n);
+            }
+            return true;
+        } catch (Exception e) { return false; }
     }
 }

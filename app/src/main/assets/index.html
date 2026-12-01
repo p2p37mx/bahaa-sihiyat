@@ -358,6 +358,7 @@ function openSettings(){
     <p>كل البيانات محفوظة في ذاكرة هذا الهاتف فقط، بدون إنترنت. لنقلها لهاتف ثاني (أو للاحتفاظ بنسخة) استخدم النسخة الاحتياطية.</p>
     <button class="btn mb" onclick="closeModal();exportBackup()">⬆️ حفظ نسخة احتياطية (ملف بيانات)</button>
     <button class="btn sec mb" onclick="closeModal();$('fileIn').click()">⬇️ استرجاع من نسخة احتياطية</button>
+    <button class="btn green mb" onclick="openUpdate()">🔄 تحديث التطبيق</button>
     <button class="btn sec" onclick="closeModal()">إغلاق</button>
     <div class="credit">تطوير: <a href="https://wa.me/9647703000874">علي حميد</a></div>`);
 }
@@ -385,64 +386,85 @@ $("fileIn").addEventListener("change", e=>{
   rd.readAsText(f);
 });
 
-/* ---------- PDF ---------- */
-const pdfCss = `
-@page{size:A4;margin:14mm 12mm}
-*{box-sizing:border-box}
-body{font-family:system-ui,Tahoma,sans-serif;color:#16212B;margin:0;direction:rtl;font-size:13px}
-.top{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #0E6BA8;padding-bottom:8px;margin-bottom:14px}
-.top h1{margin:0;color:#0A4F7D;font-size:24px}.top .s{color:#6B7A88;font-size:12px}
-.cust{page-break-inside:avoid;margin-bottom:18px;border:1px solid #D5DEE7;border-radius:10px;overflow:hidden}
-.ch{background:#EAF3FA;padding:10px 12px;display:flex;justify-content:space-between;align-items:center}
-.ch b{font-size:17px}.ch span{color:#6B7A88;font-size:12px}
-table{width:100%;border-collapse:collapse}
-th,td{padding:7px 10px;border-bottom:1px solid #E2E8EF;text-align:right;vertical-align:top}
-th{background:#F6F9FC;font-size:12px;color:#4A5A68}
-td.m,th.m{text-align:left;white-space:nowrap;direction:ltr;font-weight:700}
-td.d{white-space:pre-wrap;word-break:break-word}
-.tot td{font-weight:800;background:#FAFCFE}
-.red{color:#C62828}.green{color:#1B7F3B}
-.foot{text-align:center;color:#8A97A3;font-size:11px;margin-top:20px}
-.sum th,.sum td{border:1px solid #E2E8EF}
-`;
-function custBlock(c){
+/* ---------- PDF (drawn natively on the phone) ---------- */
+function custData(c){
   const t=total(c), p=paid(c), r=t-p;
-  const rows = c.items.map((it,i)=>`<tr><td>${i+1}</td><td class="d">${esc(it.d)}</td><td>${dstr(it.t)}</td><td class="m">${fmt(it.a)}</td></tr>`).join("");
-  const pays = (c.pays||[]).map(p=>`<tr><td></td><td>تسديد${p.n?" — "+esc(p.n):""}</td><td>${dstr(p.t)}</td><td class="m green">- ${fmt(p.a)}</td></tr>`).join("");
-  return `<div class="cust">
-    <div class="ch"><b>${esc(c.name)}</b><span>${c.listNo?"رقم القائمة: "+esc(c.listNo):""}</span></div>
-    <table><tr><th style="width:28px">#</th><th>الفقرة</th><th style="width:80px">التاريخ</th><th class="m" style="width:110px">المبلغ (د.ع)</th></tr>
-      ${rows}
-      <tr class="tot"><td></td><td colspan="2">المجموع الكلي</td><td class="m">${fmt(t)}</td></tr>
-      ${pays}
-      ${pays?`<tr class="tot"><td></td><td colspan="2">مجموع المسدد</td><td class="m green">${fmt(p)}</td></tr>`:""}
-      <tr class="tot"><td></td><td colspan="2">${r>0?"المتبقي":"الحالة"}</td><td class="m ${r>0?'red':'green'}">${r>0?fmt(r):"مسدد بالكامل"}</td></tr>
-    </table></div>`;
+  const rows = c.items.map((it,i)=>({n:String(i+1), d:it.d||"", date:dstr(it.t), a:fmt(it.a)}));
+  (c.pays||[]).forEach(p=>rows.push({n:"✓", d:"تسديد"+(p.n?" — "+p.n:""), date:dstr(p.t), a:"- "+fmt(p.a), color:"green"}));
+  const totals=[{label:"المجموع الكلي", value:fmt(t)}];
+  if((c.pays||[]).length) totals.push({label:"مجموع المسدد", value:fmt(p), color:"green"});
+  totals.push(r>0 ? {label:"المتبقي", value:fmt(r), color:"red"} : {label:"الحالة", value:"مسدد بالكامل", color:"green"});
+  return {type:"cust", name:c.name, listNo:c.listNo||"", rows, totals};
 }
-function pdfDoc(body, sub){
-  const now = new Date();
-  return `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><style>${pdfCss}</style></head><body>
-    <div class="top"><div><h1>${SHOP}</h1><div class="s">${sub}</div></div>
-    <div class="s">تاريخ النسخة: ${dstr(now.toISOString())} — ${now.toTimeString().slice(0,5)}</div></div>
-    ${body}<div class="foot">${SHOP}</div></body></html>`;
+function nowStr(){ const d=new Date(); return dstr(d.toISOString())+" — "+d.toTimeString().slice(0,5); }
+function pdfHtmlFallback(doc){
+  // browser preview only (when not inside the app)
+  let h=`<html dir="rtl"><body style="font-family:Tahoma"><h1>${esc(doc.shop)}</h1><p>${esc(doc.sub)} — ${esc(doc.date)}</p>`;
+  doc.blocks.forEach(b=>{
+    if(b.type==="summary"){ h+="<table border=1 cellpadding=5>"+b.rows.map(r=>"<tr>"+r.map(x=>"<td>"+esc(x)+"</td>").join("")+"</tr>").join("")+"</table>"; }
+    else { h+=`<h3>${esc(b.name)} ${b.listNo?"— قائمة "+esc(b.listNo):""}</h3><table border=1 cellpadding=5>`+
+      b.rows.map(r=>`<tr><td>${esc(r.n)}</td><td>${esc(r.d)}</td><td>${esc(r.date)}</td><td>${esc(r.a)}</td></tr>`).join("")+
+      b.totals.map(t=>`<tr><td></td><td colspan=2><b>${esc(t.label)}</b></td><td><b>${esc(t.value)}</b></td></tr>`).join("")+"</table>"; }
+  });
+  return h+"</body></html>";
 }
-function sendPdf(html, name){
-  if(hasAndroid){ Android.pdf(html, name); return; }
-  const w = window.open("", "_blank"); if(w){ w.document.write(html); w.document.close(); setTimeout(()=>w.print(),400); }
+function sendPdf(doc, name){
+  if(hasAndroid){ toast("جاري تجهيز PDF…"); Android.pdf(JSON.stringify(doc), name); return; }
+  const w = window.open("", "_blank"); if(w){ w.document.write(pdfHtmlFallback(doc)); w.document.close(); }
 }
 function exportOne(id){
   const c = byId(id);
-  sendPdf(pdfDoc(custBlock(c), "كشف حساب: "+esc(c.name)), c.name+(c.listNo?"_قائمة_"+c.listNo:"")+"_"+stamp());
+  sendPdf({shop:SHOP, sub:"كشف حساب: "+c.name, date:nowStr(), blocks:[custData(c)]},
+    c.name+(c.listNo?"_قائمة_"+c.listNo:"")+"_"+stamp());
 }
 function exportAll(){
   if(!db.customers.length){ toast("لا يوجد زبائن"); return; }
   const arr = db.customers.slice().sort((a,b)=>remain(b)-remain(a));
   let sT=0,sP=0;
-  const rows = arr.map((c,i)=>{ const t=total(c),p=paid(c); sT+=t; sP+=p; const r=t-p;
-    return `<tr><td>${i+1}</td><td>${esc(c.name)}</td><td>${esc(c.listNo||"")}</td><td class="m">${fmt(t)}</td><td class="m green">${fmt(p)}</td><td class="m ${r>0?'red':'green'}">${r>0?fmt(r):"✓"}</td></tr>`; }).join("");
-  const summary = `<table class="sum" style="margin-bottom:20px"><tr><th>#</th><th>الاسم</th><th>رقم القائمة</th><th class="m">المجموع</th><th class="m">المسدد</th><th class="m">المتبقي</th></tr>
-    ${rows}<tr class="tot"><td></td><td colspan="2">الإجمالي</td><td class="m">${fmt(sT)}</td><td class="m green">${fmt(sP)}</td><td class="m red">${fmt(Math.max(sT-sP,0))}</td></tr></table>`;
-  sendPdf(pdfDoc(summary + arr.map(custBlock).join(""), "كشف جميع الزبائن ("+arr.length+")"), "كشف_بهاء_للصحيات_"+stamp());
+  const rows = arr.map((c,i)=>{ const t=total(c),p=paid(c),r=t-p; sT+=t; sP+=p;
+    return [String(i+1), c.name, c.listNo||"", fmt(t), fmt(p), r>0?fmt(r):"✓"]; });
+  rows.push(["", "الإجمالي", "", fmt(sT), fmt(sP), fmt(Math.max(sT-sP,0))]);
+  sendPdf({shop:SHOP, sub:"كشف جميع الزبائن ("+arr.length+")", date:nowStr(),
+    blocks:[{type:"summary", rows, lastIsTotal:true}].concat(arr.map(custData))}, "كشف_بهاء_للصحيات_"+stamp());
+}
+
+/* ---------- in-app update ---------- */
+let upd = null;
+function mb(b){ return (b/1048576).toFixed(1); }
+function openUpdate(){
+  const cur = hasAndroid ? Android.versionCode() : 0;
+  modal(`<h3>تحديث التطبيق</h3>
+    <p>النسخة الحالية: <b>${cur}</b></p>
+    <div id="uBox"><p>جاري البحث عن تحديث…</p></div>
+    <button class="btn sec" onclick="closeModal()">إغلاق</button>`);
+  if(hasAndroid) Android.checkUpdate(); else $("uBox").innerHTML="<p>التحديث يشتغل داخل التطبيق فقط</p>";
+}
+function onUpdateInfo(r){
+  const box=$("uBox"); if(!box) return;
+  if(!r.ok){ box.innerHTML='<p class="red">تعذر الاتصال. تأكد من الإنترنت وحاول مرة ثانية.</p><button class="btn mb" onclick="openUpdate()">إعادة المحاولة</button>'; return; }
+  upd=r;
+  if(r.latest<=r.current || !r.url){ box.innerHTML='<p class="green"><b>✓ عندك آخر نسخة</b></p>'; return; }
+  box.innerHTML=`<p>يوجد تحديث جديد: نسخة <b>${r.latest}</b> (${mb(r.size)} MB)</p>
+    <div id="uProg" style="display:none" class="mb">
+      <div style="background:#E2E8EF;border-radius:10px;height:14px;overflow:hidden"><div id="uBar" style="height:100%;width:0;background:var(--brand);transition:width .15s"></div></div>
+      <div style="display:flex;justify-content:space-between;font-size:14px;margin-top:6px"><b id="uPct">0%</b><span id="uCnt">0 / ${mb(r.size)} MB</span></div>
+    </div>
+    <button class="btn green mb" id="uBtn" onclick="startUpdate()">⬇️ تحميل وتثبيت التحديث</button>`;
+}
+function startUpdate(){
+  $("uBtn").disabled=true; $("uBtn").style.opacity=".5"; $("uBtn").textContent="جاري التحميل…";
+  $("uProg").style.display=""; Android.downloadUpdate(upd.url);
+}
+function onUpdateProgress(done,total){
+  if(!$("uBar")) return;
+  const pct = total>0 ? Math.min(100,Math.floor(done*100/total)) : 0;
+  $("uBar").style.width=pct+"%"; $("uPct").textContent=pct+"%";
+  $("uCnt").textContent=mb(done)+" / "+mb(total)+" MB";
+}
+function onUpdateDone(){ if($("uBtn")) $("uBtn").textContent="✓ اكتمل التحميل — اضغط تثبيت"; }
+function onUpdateFail(k){
+  const b=$("uBtn"); if(!b) return;
+  b.disabled=false; b.style.opacity=""; b.textContent = k==="perm" ? "⬇️ اضغط مرة ثانية بعد السماح" : "⚠️ فشل التحميل — إعادة المحاولة";
 }
 
 /* ---------- start ---------- */

@@ -97,7 +97,7 @@ textarea.in{min-height:78px;resize:vertical;line-height:1.6}
 .row .d{flex:1;white-space:pre-wrap;line-height:1.6;word-break:break-word}
 .row .dt{font-size:12px;color:var(--muted)}
 .row .a{font-weight:800;white-space:nowrap}
-.x{border:0;background:none;color:var(--muted);font-size:18px;padding:0 4px}
+.x{border:0;background:var(--red-bg);border-radius:9px;font-size:16px;width:36px;height:36px;flex:none;padding:0}
 .modal{position:fixed;inset:0;background:rgba(10,20,30,.45);z-index:20;display:flex;align-items:flex-end;justify-content:center}
 .sheet{background:#fff;width:100%;max-width:560px;border-radius:20px 20px 0 0;padding:18px 16px 22px;max-height:90vh;overflow:auto;animation:up .18s ease-out}
 @keyframes up{from{transform:translateY(40px);opacity:.4}to{transform:none;opacity:1}}
@@ -380,13 +380,14 @@ function renderCust(id){
     <div class="card"><div class="sec-t">الفقرات</div>
       ${c.items.map((it,i)=>`<div class="row"><div class="n">${i+1}</div>
         <div class="d">${esc(it.d)||(it.v?'':'<span style="color:var(--muted)">—</span>')}${it.v?`<div><button class="vbtn sm" onclick="playVoice('${it.v}',this)">▶ بصمة ${mmss(it.vd)}</button></div>`:''}<div class="dt">${dstr(it.t)}</div></div>
-        <div class="a">${money(it.a)}</div></div>`).join("")}
+        <div class="a">${money(it.a)}</div>
+        <button class="x" onclick="delItem('${c.id}',${i})" title="حذف الفقرة">🗑</button></div>`).join("")}
     </div>
     <div class="card"><div class="sec-t">التسديدات</div>
       ${(c.pays||[]).length ? c.pays.map((p,i)=>`<div class="row"><div class="n" style="background:var(--green-bg);color:var(--green)">✓</div>
         <div class="d">${dstr(p.t)}${p.n?" · "+esc(p.n):""}</div>
         <div class="a green">${money(p.a)}</div>
-        <button class="x" onclick="delPay('${c.id}',${i})">✕</button></div>`).join("")
+        <button class="x" onclick="delPay('${c.id}',${i})" title="حذف">🗑</button></div>`).join("")
       : '<div style="color:var(--muted);font-size:14px">لا توجد تسديدات بعد</div>'}
     </div>
     <div class="btns">
@@ -423,6 +424,12 @@ function doPay(id){
   if(a > r + 0.001){ toast("المبلغ أكبر من المتبقي ("+fmt(r)+")"); return; }
   c.pays = c.pays || []; c.pays.push({a, t:today(), n:($("pNote").value||"").trim()}); c.updated = today();
   saveDb(); closeModal(); toast(remain(c)<=0 ? "تم التسديد بالكامل ✓" : "تم تسجيل التسديد ✓"); render();
+}
+function delItem(id,i){
+  const c = byId(id), it = c.items[i];
+  ask("حذف فقرة", `هل تريد حذف <b>فقرة ${i+1}</b>${it.d?" ("+esc(it.d.slice(0,40))+")":""} بمبلغ <b>${money(it.a)}</b>؟`, "حذف", ()=>{
+    stopVoice(); c.items.splice(i,1); c.updated=today(); saveDb(); render(); toast("تم حذف الفقرة");
+  }, true);
 }
 function delPay(id,i){
   const c = byId(id), p = c.pays[i];
